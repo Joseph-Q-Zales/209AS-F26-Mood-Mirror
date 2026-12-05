@@ -1,0 +1,52 @@
+menu "Mood Mirror"
+config MOOD_CAPTURE_STRIP
+    bool "Illuminate strip white along with Jewels during capture"
+    default y
+    help
+        Uses existing separate brightness caps and the shared LED current budget.
+        Disable to return to Jewel-only capture illumination.
+config MOOD_CAPTURE_SETTLE_MS
+    int "White illumination settling time (ms; validate physically)"
+    range 0 3000
+    default 80
+config MOOD_STRIP_PIXELS
+    int "RGB strip pixel count"
+    range 1 400
+    default 100
+config MOOD_CAPTURE_STRIP_BRIGHTNESS_PERCENT
+    int "Capture strip white brightness cap (%)"
+    range 1 20
+    default 20
+config MOOD_MAX_BRIGHTNESS_PERCENT
+    int "Emotion strip brightness cap (%)"
+    range 1 75
+    default 50
+config MOOD_JEWEL_BRIGHTNESS_PERCENT
+    int "Jewel white brightness (%)"
+    range 1 100
+    default 100
+config MOOD_LED_BUDGET_MA
+    int "Estimated LED-only current budget (mA)"
+    range 100 2650
+    default 2500
+config MOOD_MIN_CONFIDENCE_PERCENT
+    int "Provisional minimum class score (%)"
+    range 0 100
+    default 60
+config MOOD_MIN_MARGIN_PERCENT
+    int "Provisional first/second score margin (%)"
+    range 0 100
+    default 15
+config MOOD_EYE_ALIGNMENT
+    bool "Align classifier crop to eyes (40% spacing, midpoint y=36%)"
+    default y
+    help
+        Uses detector eye landmarks, nearest-floor sampling and edge replication.
+        Invalid/missing eyes fall back to the existing detector-box square crop.
+config MOOD_CONTRAST_NORMALIZATION
+    bool "Stretch classifier crop grayscale percentiles 1-99"
+    default y
+    help
+        Camera-only candidate setting. Does not change training preprocessing.
+        Disable independently of alignment for controlled camera comparisons.
+endmenu

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walk-up mirror</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f2ed;color:#232d2a;font:16px/1.5 "DM Sans",system-ui,sans-serif}
+main{max-width:1140px;margin:auto;padding:clamp(18px,4vw,52px)}header{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;border-bottom:1px solid #bbc5bd}
+h1{font:normal clamp(32px,5vw,58px)/1.1 Georgia,serif;letter-spacing:-.045em;margin:.3em 0}
+h2{font-size:1.05rem;margin:0 0 .7rem}p{margin:.35rem 0}.images,.readings{display:grid;gap:18px;margin-top:24px}
+.images{grid-template-columns:repeat(3,1fr)}.readings{grid-template-columns:1fr 1fr}
+canvas{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;background:#192420;border-radius:5px}
+#input{image-rendering:pixelated}article{padding:18px;background:#fff;border-radius:6px}
+.row{display:grid;grid-template-columns:6em 1fr 4em;gap:.6em;align-items:center}.row span:last-child{text-align:right}
+meter{width:100%;accent-color:#226c56}.lamp{display:inline-block;width:1em;height:1em;border:1px solid #888;border-radius:50%;vertical-align:middle;margin-right:.5em}
+@media(max-width:700px){.images,.readings{grid-template-columns:1fr}header{align-items:center}article{padding:14px}}
+</style>
+<main><header><h1>Walk-up mirror</h1><p id="connection" role="status">Connecting…</p></header>
+<section class="images"><div><h2>Live camera</h2><canvas id="camera" width="320" height="240"></canvas></div>
+<div><h2>Face crop</h2><canvas id="crop" width="320" height="240"></canvas></div>
+<div><h2>Model input · 64 × 64</h2><canvas id="input" width="64" height="64"></canvas></div></section>
+<section class="readings"><article><h2>Expression scores</h2><div id="scores">Waiting for inference</div></article>
+<article><h2>Lights</h2><p><i id="strip" class="lamp"></i><span id="stripText">Waiting for strip</span></p>
+<p><i id="jewel" class="lamp"></i><span id="jewelText">Waiting for Jewel</span></p>
+<div id="roomLights" hidden><h2 style="margin-top:1em">Living room</h2>
+<p><i id="lanternDot" class="lamp" aria-hidden="true"></i>Lantern · <strong id="lanternPower">Unknown</strong></p>
+<p><i id="ikeaDot" class="lamp" aria-hidden="true"></i>IKEA lamp · <strong id="ikeaPower">Unknown</strong></p>
+</div></article></section></main>
+<script>
+const el=id=>document.getElementById(id);
+const names=['Happy','Sad','Angry','Surprised','Neutral'];
+let displayed=0, previewDisplayed=0;
+let previewBusy=false, analysisBusy=false;
+
+/** Rotate a camera image into mirror orientation, draw it and release it.
+ *
+ * Parameters
+ * ----------
+ * id : string
+ *     Destination canvas ID.
+ * image : ImageBitmap
+ *     Decoded camera frame.
+ */
+function drawUpright(id,image){
+ const canvas=el(id), ctx=canvas.getContext('2d');
+ ctx.save();ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);
+ ctx.drawImage(image,0,0,canvas.width,canvas.height);ctx.restore();image.close();
+}
+/** Clear a canvas before drawing the next result.
+ *
+ * Parameters
+ * ----------
+ * id : string
+ *     Destination canvas ID.
+ */
+function clearCanvas(id){const c=el(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
+const colorNames={'0':'Off','?':'Unknown',u:'Unavailable',w:'Warm white',i:'White',r:'Red',
+ o:'Orange',y:'Yellow',g:'Green',c:'Cyan',b:'Blue',p:'Purple',k:'Pink'};
+const swatches={'Off':'transparent','Unknown':'transparent','Unavailable':'transparent',
+ 'Warm white':'#ffdbad',White:'#fff',Red:'#ff0000',Orange:'#ff9400',Yellow:'#ffff00',
+ Green:'#00c94a',Cyan:'#00cbd4',Blue:'#0000ff',Purple:'#a000ff',Pink:'#ff72ba'};
+const requestedColors={white:'Warm white',ff0000:'Red',ffff00:'Yellow','0000ff':'Blue',a000ff:'Purple'};
+const lampVersions={};
+/** Reconcile the requested scene with a lamp’s reported state.
+ *
+ * Parameters
+ * ----------
+ * id : string
+ *     Lamp element prefix.
+ * reported : string
+ *     Single-character lamp color code.
+ * s : object
+ *     Board state with target color, revision and freshness.
+ */
+function roomLamp(id,reported,s){
+ const target=requestedColors[s.roomTarget];
+ const actual=colorNames[reported] || 'Unknown';
+ if(!lampVersions[id] || lampVersions[id].version!==s.roomVersion)
+   lampVersions[id]={version:s.roomVersion,matched:false};
+ if(actual===target)lampVersions[id].matched=true;
+ const pending=target && s.roomRecent && !lampVersions[id].matched && actual!==target;
+ const name=pending?target:actual;
+ el(id+'Dot').style.background=swatches[name];
+ el(id+'Power').textContent=name;
+}
+/** Classify the strip color for display.
+ *
+ * Parameters
+ * ----------
+ * [r, g, b] : number[]
+ *     Transmitted RGB intensities.
+ *
+ * Returns
+ * -------
+ * string
+ *     Dashboard color label.
+ */
+function stripColor([r,g,b]){
+ const hi=Math.max(r,g,b), lo=Math.min(r,g,b), span=hi-lo;
+ if(!hi)return 'Off';
+ if(span/hi<0.15)return 'White';
+ const sector=hi===r?(g-b)/span:hi===g?(b-r)/span+2:(r-g)/span+4;
+ const hue=(sector*60+360)%360;
+ if(hue<15 || hue>=345)return 'Red';
+ if(hue<45)return 'Orange';
+ if(hue<75)return 'Yellow';
+ if(hue<165)return 'Green';
+ if(hue<200)return 'Cyan';
+ if(hue<260)return 'Blue';
+ return hue<315?'Purple':'Pink';
+}
+/** Refresh the dashboard lighting indicators.
+ *
+ * Parameters
+ * ----------
+ * s : object
+ *     Latest board state returned by the state endpoint.
+ */
+function lights(s){
+ el('roomLights').hidden=!s.lamps;
+ if(s.lamps){
+   roomLamp('lantern',s.lamps[0],s);
+   roomLamp('ikea',s.lamps[1],s);
+ }
+ const stripName=!s.known?'Unknown':s.settledYellow?'Yellow':stripColor(s.rgb);
+ el('strip').style.background=swatches[stripName];
+ el('jewel').style.background=s.known && s.white?swatches['Warm white']:'transparent';
+ el('stripText').textContent='LED strip · '+(s.known && s.yellowSample?'Yellow test '+s.yellowSample+' of 7':stripName);
+ el('jewelText').textContent='Jewel · '+(s.known?(s.white?'Warm white':'Off'):'Unknown');
+}
+/** Decode the framed JPEG and INT8 tensor and display their analysis.
+ *
+ * Parameters
+ * ----------
+ * buffer : ArrayBuffer
+ *     Metadata line followed by JPEG bytes and the square input tensor.
+ *
+ * Returns
+ * -------
+ * Promise<void>
+ *     Resolves after drawing the frame and scores.
+ */
+async function renderFrame(buffer){
+ const bytes=new Uint8Array(buffer), end=bytes.indexOf(10);
+ const f=JSON.parse(new TextDecoder().decode(bytes.subarray(0,end)));
+ const start=end+1, tensor=start+f.jpeg;
+ if(bytes.length!==tensor+f.size*f.size)throw Error('Incomplete frame');
+ const image=f.jpeg?await createImageBitmap(new Blob([bytes.subarray(start,tensor)],{type:'image/jpeg'})):null;
+ for(const id of ['crop','input'])clearCanvas(id);
+ if(image){
+   drawUpright('crop',image);
+   if(f.size){
+     const crop=el('crop').getContext('2d');
+     crop.beginPath();crop.moveTo(f.quad[0],f.quad[1]);
+     for(let i=2;i<8;i+=2)crop.lineTo(f.quad[i],f.quad[i+1]);
+     crop.closePath();crop.lineWidth=2;crop.strokeStyle='#66ffae';crop.stroke();
+   }
+ }
+ if(f.size){
+   const ctx=el('input').getContext('2d'), pixels=ctx.createImageData(f.size,f.size);
+   const values=new Int8Array(buffer,tensor);
+   values.forEach((v,i)=>{const gray=((v-f.zero)*f.scale+1)*127.5;pixels.data.fill(gray,4*i,4*i+3);pixels.data[4*i+3]=255});
+   ctx.putImageData(pixels,0,0);
+ }
+ const scores=el('scores');scores.replaceChildren();
+ if(f.ok){
+   f.scores.forEach((v,i)=>{
+     const row=document.createElement('div'),name=document.createElement('span'),bar=document.createElement('meter'),value=document.createElement('span');
+     row.className='row';name.textContent=names[i];bar.value=v;value.textContent=(v*100).toFixed(1)+'%';
+     row.append(name,bar,value);scores.append(row);
+   });
+ }else scores.textContent=f.noFace?'No face detected':'Inference unavailable';
+ displayed=f.id;
+}
+/** Fetch fresh dashboard data.
+ *
+ * Parameters
+ * ----------
+ * path : string
+ *     Board-relative endpoint.
+ *
+ * Returns
+ * -------
+ * Promise<Response>
+ *     Successful HTTP response.
+ */
+async function get(path){const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error(r.status);return r}
+/** Refresh the live camera preview and remember its sequence number.
+ */
+async function updatePreview(){
+ previewBusy=true;
+ try{
+   const response=await get('/preview');
+   if(response.status===204)return;
+   const image=await createImageBitmap(await response.blob());
+   drawUpright('camera',image);
+   previewDisplayed=Number(response.headers.get('X-Preview-Id'));
+ }catch{/* Retry on the next state update. */}
+ finally{previewBusy=false}
+}
+/** Render the latest complete inference frame.
+ */
+async function updateAnalysis(){
+ analysisBusy=true;
+ try{await renderFrame(await (await get('/frame')).arrayBuffer())}
+ catch{/* Keep the last complete analysis and retry. */}
+ finally{analysisBusy=false}
+}
+/** Check frame IDs and schedule the next dashboard refresh.
+ */
+async function poll(){
+ try{
+   if(!document.hidden){
+     const state=await (await get('/state')).json();
+     lights(state);
+     if(state.previewId && previewDisplayed!==state.previewId && !previewBusy)updatePreview();
+     if(state.id && displayed!==state.id && !analysisBusy)updateAnalysis();
+     el('connection').textContent=state.previewId?'Live':'Waiting for camera';
+   }
+ }catch{el('connection').textContent='Disconnected · retrying';for(const id of ['lantern','ikea']){el(id+'Power').textContent='Unknown';el(id+'Dot').style.background='transparent'}displayed=0;previewDisplayed=0}
+ setTimeout(poll,document.hidden?1000:100);
+}
+poll();
+</script></html>

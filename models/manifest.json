@@ -1,0 +1,32 @@
+{
+  "name": "CREST Trial 52 class-balanced retrain (150-epoch run, seed 2026)",
+  "artifact": "expression.tflite",
+  "bytes": 101696,
+  "sha256": "46fdf375a6ad24d6a8eede446e341cb3b5365515d769fb6729d25ca5c543152e",
+  "classes": [
+    "happy",
+    "sad",
+    "angry",
+    "surprised",
+    "neutral"
+  ],
+  "input": {
+    "shape": [
+      1,
+      64,
+      64
+    ],
+    "type": "int8",
+    "scale": 0.007843137718737125,
+    "zero_point": -1
+  },
+  "output": {
+    "shape": [
+      1,
+      5
+    ],
+    "type": "int8",
+    "scale": 0.00390625,
+    "zero_point": -128
+  }
+}

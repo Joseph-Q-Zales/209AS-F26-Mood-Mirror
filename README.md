@@ -8,7 +8,7 @@ Mood Mirror is an interactive mirror that changes its lighting in response to fa
 
 The mirror powers on in White. Press either button once to enter Walk-up, then face the camera. A moving band shows when recognition starts. Happy turns the strip yellow, sad blue, angry red, and surprised violet. A neutral result selects white. The controller holds the current scene through brief misses and waits for sustained neutral readings before changing back to white.
 
-**Photo** takes an illuminated picture for classification. **Reset** returns to White, and a second Reset enters Walk-up again. On the same LAN, open the board’s IP address in a browser to see the camera preview, classifier input and lighting state.
+**Photo** takes an illuminated picture for classification. **Reset** returns to White, and a second Reset enters Walk-up again. Use a private hotspot for the demo. Anyone who can reach the board on that network can open its dashboard and see the live camera, face crop and expression scores without signing in.
 
 ## Build
 
@@ -39,7 +39,7 @@ idf.py -p "$PORT" flash
 python scripts/provision_wifi.py --port "$PORT" --ssid "YOUR_2.4_GHZ_SSID"
 ```
 
-The provisioning script verifies the project partition layout and prompts privately for the WPA2 passphrase. To change networks later, repeat the Python command. Find **walkup-mirror** in the router’s DHCP client list to get its dashboard address. The dashboard exposes camera images to devices that can reach the board on that LAN.
+The provisioning script verifies the project partition layout and prompts privately for the WPA2 passphrase. To change networks later, repeat the Python command. Find **walkup-mirror** in the router’s DHCP client list to get its dashboard address. If the board’s NVS partition is full or incompatible, local inference and lighting continue with the default trim. To recover, erase only the partition named NVS (label `nvs`) with ESP-IDF’s partition tool, then restart the board. This clears the saved yellow calibration.
 
 ## Read the implementation
 
