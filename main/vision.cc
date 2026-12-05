@@ -199,7 +199,6 @@ VisionResult infer_decoded(int64_t start, bool (*cancelled)(), InputObserver inp
                             input->params.scale, input->params.zero_point, grayscale, input->data.int8);
     result.preprocess_us = esp_timer_get_time() - start;
     if (cancelled && cancelled()) return result;
-    if (cancelled && cancelled()) return result;
     if (input_observer) {
         ModelInputView view{input->data.int8, image_size, input->params.scale,
             input->params.zero_point, {best->box[0], best->box[1], best->box[2], best->box[3]},
@@ -213,6 +212,7 @@ VisionResult infer_decoded(int64_t start, bool (*cancelled)(), InputObserver inp
         }
         input_observer(view);
     }
+    if (cancelled && cancelled()) return result;
     start = esp_timer_get_time();
     const auto status = interpreter->Invoke();
     result.inference_us = esp_timer_get_time() - start;
@@ -224,15 +224,6 @@ VisionResult infer_decoded(int64_t start, bool (*cancelled)(), InputObserver inp
     return result;
 }
 }  // namespace
-
-VisionResult vision_infer_jpeg(const uint8_t* data, size_t size, bool (*cancelled)(),
-                               JpegObserver jpeg_observer, InputObserver input_observer) {
-    if (!ready || !data || !size || (cancelled && cancelled())) return {};
-    const auto start = esp_timer_get_time();
-    if (jpeg_observer) jpeg_observer(data, size);
-    if (!fmt2rgb888(data, size, PIXFORMAT_JPEG, rgb)) { fail("JPEG decode"); return {}; }
-    return infer_decoded(start, cancelled, input_observer, nullptr);
-}
 
 bool vision_try_preview(JpegObserver observer) {
     if (xSemaphoreTake(camera_lock, 0) != pdTRUE) return false;

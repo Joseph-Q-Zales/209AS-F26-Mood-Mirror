@@ -10,6 +10,7 @@
 #include "home_assistant.h"
 #include "dashboard.h"
 #include "nvs.h"
+#include "nvs_flash.h"
 #include "esp_ota_ops.h"
 #include "capture_lighting.h"
 #include "neodriver.h"
@@ -235,7 +236,9 @@ void calibrate_yellow(mood::WalkupRenderer& renderer, const mood::PixelConfig& p
         size_t index = 0;
         bool show = true;
         bool released = false;
-        for (;;) {
+        constexpr int64_t inactivity_us = 60000000;
+        auto deadline = esp_timer_get_time() + inactivity_us;
+        while (esp_timer_get_time() < deadline) {
             if (show) {
                 mood::WalkupRenderer sample(pixels, CONFIG_MOOD_JEWEL_BRIGHTNESS_PERCENT / 100.0f);
                 sample.set_yellow_green(greens[index]);
@@ -246,6 +249,8 @@ void calibrate_yellow(mood::WalkupRenderer& renderer, const mood::PixelConfig& p
                     const bool grb = pixels.strip_order == mood::RgbOrder::GRB;
                     dashboard::lights(true,f.bytes[grb],f.bytes[!grb],f.bytes[2],0,true,true,index+1);
                     show = false;
+                } else {
+                    break;  // Resume startup with the previously saved trim.
                 }
             }
             const auto photo = photo_at.exchange(0);
@@ -253,9 +258,10 @@ void calibrate_yellow(mood::WalkupRenderer& renderer, const mood::PixelConfig& p
             if (released && !show && reset) {
                 if (nvs_set_u8(store,"yellow4_trim",greens[index]) == ESP_OK && nvs_commit(store) == ESP_OK) {
                     renderer.set_yellow_green(greens[index]);
-                    break;
                 }
+                break;
             } else if (released && photo) {
+                deadline = esp_timer_get_time() + inactivity_us;
                 index = (index + 1) % std::size(greens);
                 show = true;
             }
@@ -342,8 +348,14 @@ extern "C" void app_main(void) {
     };
     publish_room(mood::baseline_scene());
 
-    dashboard::start_wifi();
-    calibrate_yellow(renderer, pixels, start_yellow_test, lights_ready);
+    const auto storage = nvs_flash_init();
+    if (storage == ESP_OK) {
+        const auto wifi = dashboard::start_wifi();
+        if (wifi != ESP_OK) ESP_LOGW(tag, "Dashboard unavailable: %s", esp_err_to_name(wifi));
+        calibrate_yellow(renderer, pixels, start_yellow_test, lights_ready);
+    } else {
+        ESP_LOGW(tag, "Using default calibration; NVS unavailable: %s", esp_err_to_name(storage));
+    }
     requests = xQueueCreate(1, sizeof(Request));
     completions = xQueueCreate(1, sizeof(Completion));
     ESP_ERROR_CHECK(requests && completions ? ESP_OK : ESP_ERR_NO_MEM);
@@ -383,7 +395,12 @@ extern "C" void app_main(void) {
             presence_at = 0;
             expression_at = 0;
             band_shown = false;
-            if (controller.mode() == mood::WalkupMode::White) publish_room(mood::baseline_scene(), true);
+            if (controller.mode() == mood::WalkupMode::White) {
+                publish_room(mood::baseline_scene(), true);
+            } else if (controller.lighting().visual == mood::WalkupVisual::Expression) {
+                // Photo can settle the change band before finish_lap() runs.
+                publish_room(mood::expression_scene(controller.lighting().expression));
+            }
             ESP_LOGI(tag, "MODE selected=%s generation=%llu indicator_ms=%.1f",
                      mode_names[static_cast<int>(controller.mode())],
                      static_cast<unsigned long long>(controller.generation()),

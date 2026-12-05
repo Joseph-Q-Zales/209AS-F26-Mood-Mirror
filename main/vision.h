@@ -82,29 +82,6 @@ bool vision_acquire_jpeg(JpegObserver observer);
  *     True if the observer received a valid frame.
  */
 bool vision_try_preview(JpegObserver observer);
-/** Decode a retained camera JPEG and run the expression pipeline.
- *
- * Parameters
- * ----------
- * data : const uint8_t*
- *     Borrowed QVGA JPEG.
- * size : size_t
- *     Length of the JPEG in bytes.
- * cancelled : function pointer, optional
- *     Predicate checked between processing stages.
- * jpeg_observer : JpegObserver, optional
- *     Receives borrowed JPEG bytes.
- * input_observer : InputObserver, optional
- *     Receives the quantized tensor and crop geometry before inference.
- *
- * Returns
- * -------
- * VisionResult
- *     Scores and stage times, with separate flags for valid scores and a missed face.
- */
-VisionResult vision_infer_jpeg(const uint8_t* data, size_t size,
-                               bool (*cancelled)() = nullptr, JpegObserver jpeg_observer = nullptr,
-                               InputObserver input_observer = nullptr);
 /** Capture a fresh JPEG and run face detection and expression inference.
  *
  * Parameters

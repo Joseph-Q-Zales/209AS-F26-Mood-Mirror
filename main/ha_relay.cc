@@ -10,10 +10,13 @@ extern "C" {
 }
 #include "freertos/FreeRTOS.h"
 #include "mbedtls/md.h"
+#include "mbedtls/platform_util.h"
 
 namespace {
 struct Pairing { char magic[8]; uint8_t key[32]; };
 Pairing pairing{};
+// Initialized once at boot, before the HTTP task starts.
+bool paired = false;
 uint32_t boot_id;
 portMUX_TYPE scene_lock = portMUX_INITIALIZER_UNLOCKED;
 struct RoomScene { uint32_t version; char color[8]; int64_t requested_at; };
@@ -64,7 +67,11 @@ esp_err_t ha_init() {
     const auto* p = esp_ota_get_running_partition();
     if (!p || p->size != 0x400000) return ESP_ERR_INVALID_SIZE;
     auto err = esp_partition_read(p,p->size-8192,&pairing,sizeof(pairing));
-    if (err != ESP_OK || memcmp(pairing.magic,"MMHARE01",8)) return ESP_ERR_INVALID_STATE;
+    if (err != ESP_OK || memcmp(pairing.magic,"MMHARE01",8)) {
+        mbedtls_platform_zeroize(&pairing, sizeof(pairing));
+        return err != ESP_OK ? err : ESP_ERR_INVALID_STATE;
+    }
+    paired = true;
     boot_id = esp_random();
     return ESP_OK;
 }
@@ -78,6 +85,7 @@ esp_err_t ha_init() {
  *     Request warm white regardless of the RGB channels.
  */
 void ha_set_scene(uint8_t r,uint8_t g,uint8_t b,bool baseline) {
+    if (!paired) return;
     char color[8]{};
     if (baseline) strcpy(color,"white");
     else snprintf(color,sizeof(color),"%02x%02x%02x",r,g,b);
@@ -99,6 +107,10 @@ void ha_set_scene(uint8_t r,uint8_t g,uint8_t b,bool baseline) {
  *     Destination capacity in bytes.
  */
 void ha_dashboard_fields(char* out,size_t size) {
+    if (!paired) {
+        if (size) out[0] = 0;
+        return;
+    }
     portENTER_CRITICAL(&scene_lock);
     const auto scene = latest;
     portEXIT_CRITICAL(&scene_lock);
@@ -129,7 +141,7 @@ esp_err_t ha_scene_response(httpd_req_t* req) {
     portENTER_CRITICAL(&scene_lock);
     const auto scene = latest;
     portEXIT_CRITICAL(&scene_lock);
-    if (!scene.version) {
+    if (!paired || !scene.version) {
         httpd_resp_set_status(req,"503 Service Unavailable");
         return httpd_resp_sendstr(req,"Unpaired");
     }

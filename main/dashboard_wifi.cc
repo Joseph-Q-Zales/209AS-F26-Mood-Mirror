@@ -9,7 +9,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
 #include "mbedtls/platform_util.h"
-#include "nvs_flash.h"
 
 namespace dashboard {
 namespace {
@@ -41,6 +40,8 @@ void event(void*, esp_event_base_t, int32_t id, void*) {
     if (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)
         xTimerReset(reconnect,0);
 }
+}  // namespace
+
 /** Read the provisioned station settings and start the dashboard.
  *
  * Returns
@@ -48,7 +49,7 @@ void event(void*, esp_event_base_t, int32_t id, void*) {
  * esp_err_t
  *     Initialization status, including invalid settings or flash layout.
  */
-esp_err_t init() {
+esp_err_t start_wifi() {
     const auto* part = esp_ota_get_running_partition();
     if (!part || part->size != 0x400000) return ESP_ERR_INVALID_SIZE;
     NamedNetworkRecord record{};
@@ -64,7 +65,6 @@ esp_err_t init() {
     mbedtls_platform_zeroize(&record,sizeof(record));
     if (!config.sta.ssid[0]) return ESP_ERR_INVALID_STATE;
     config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-    ESP_RETURN_ON_ERROR(nvs_flash_init(),"dashboard","NVS init");
     ESP_RETURN_ON_ERROR(esp_netif_init(),"dashboard","Network init");
     ESP_RETURN_ON_ERROR(esp_event_loop_create_default(),"dashboard","Event loop");
     auto* station = esp_netif_create_default_wifi_sta();
@@ -83,8 +83,4 @@ esp_err_t init() {
     ESP_RETURN_ON_ERROR(start_server(),"dashboard","HTTP server");
     return esp_wifi_start();
 }
-}
-/** Start station networking from the USB-provisioned settings sector.
- */
-void start_wifi() { init(); }
-}
+}  // namespace dashboard

@@ -2,7 +2,7 @@
 #include "vision.h"
 
 namespace dashboard {
-void start_wifi();
+esp_err_t start_wifi();
 void start_preview();
 esp_err_t start_server();
 bool begin_frame();
